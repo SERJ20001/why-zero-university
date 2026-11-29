@@ -17,6 +17,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://why.zero.university/"
 PAGES_URL = "https://serj20001.github.io/why-zero-university/"
 SCRIPT = "assets/main-BYq3OzcY.js"
+HAND_TEXTURE = "assets/textures/matcap-hand.webp"
 STYLESHEET = "assets/main-yeWZtezw.css"
 BUNDLE_SHA256 = "8139b9f4b69b5379b6799f7092c315c81ff85a06d0f7c14df7c673ae62d3db51"
 FONT_FAMILIES = ("caveat", "googlesanscode", "googlesansflex", "inter", "newsreader")
@@ -123,21 +124,6 @@ def local_html(source: str) -> str:
 
 
 def local_script(source: str) -> str:
-    hand_material = "new _c({matcap:"
-    source = source.replace(
-        hand_material, 'new _c({defines:{MATCAP:"",ZERO_BLUE_HAND:""},matcap:'
-    )
-    matcap_lighting = "vec3 outgoingLight = diffuseColor.rgb * matcapColor.rgb;"
-    source = source.replace(
-        matcap_lighting,
-        """#ifdef ZERO_BLUE_HAND
-        float shadow = min(matcapColor.r, min(matcapColor.g, matcapColor.b));
-        float highlight = max(matcapColor.r, max(matcapColor.g, matcapColor.b));
-        matcapColor.rgb = mix(vec3(shadow), vec3(highlight), vec3(0.0, 0.24, 1.0));
-    #endif
-    """
-        + matcap_lighting,
-    )
     source = source.replace(
         "gl_FragColor.rgb += vec3(0.773, 1.0, 0.796) * pulse * uRippleIntensity;",
         "gl_FragColor.rgb += vec3(0.64, 0.79, 1.0) * pulse * uRippleIntensity;",
@@ -157,6 +143,24 @@ def local_script(source: str) -> str:
     return adapt_services(source)
 
 
+def version_modules(directory: Path, page: str) -> str:
+    modules = sorted((directory / "assets").glob("*.js"))
+    fingerprint = hashlib.sha256()
+    for module in modules:
+        fingerprint.update(module.read_bytes())
+    version = "?v=" + fingerprint.hexdigest()[:12]
+    for module in modules:
+        source = module.read_text(encoding="utf-8")
+        for dependency in modules:
+            for quote in ('"', "'", "`"):
+                path = f"./{dependency.name}"
+                source = source.replace(
+                    quote + path + quote, quote + path + version + quote
+                )
+        module.write_text(source, encoding="utf-8")
+    return page.replace(f'./{SCRIPT}"', f'./{SCRIPT}{version}"')
+
+
 def build() -> None:
     page = download(ORIGIN).decode()
     bundle = download(urljoin(ORIGIN, SCRIPT))
@@ -169,7 +173,7 @@ def build() -> None:
     fonts = re.search(r'href="(https://fonts\.googleapis\.com/css2[^"]+)"', page)
     if not fonts:
         raise ValueError("The upstream font stylesheet is missing")
-    files = sorted(asset_paths(script, css, page) - {SCRIPT, STYLESHEET})
+    files = sorted(asset_paths(script, css, page) - {SCRIPT, STYLESHEET, HAND_TEXTURE})
     with TemporaryDirectory(dir=PROJECT) as staging:
         directory = Path(staging)
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -180,9 +184,18 @@ def build() -> None:
                 )
             )
         local_fonts(directory, html.unescape(fonts[1]))
-        write_text(directory, SCRIPT, local_script(script))
+        hand = (PROJECT / "art" / "blue-hand.webp").read_bytes()
+        texture = directory / HAND_TEXTURE
+        texture.write_bytes(hand)
+        texture_version = hashlib.sha256(hand).hexdigest()[:12]
+        script = local_script(script).replace(
+            HAND_TEXTURE, f"{HAND_TEXTURE}?v={texture_version}"
+        )
+        write_text(directory, SCRIPT, script)
         write_text(directory, STYLESHEET, css.replace("url(/assets/", "url(./"))
-        write_text(directory, "index.html", local_html(page))
+        write_text(
+            directory, "index.html", version_modules(directory, local_html(page))
+        )
         (directory / ".nojekyll").touch()
         shutil.copytree(directory, PROJECT / "docs", dirs_exist_ok=True)
     print(f"Built {PROJECT / 'docs'}")
