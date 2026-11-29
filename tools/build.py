@@ -123,6 +123,25 @@ def local_html(source: str) -> str:
 
 
 def local_script(source: str) -> str:
+    hand_material = "new _c({matcap:"
+    source = source.replace(
+        hand_material, 'new _c({defines:{MATCAP:"",ZERO_BLUE_HAND:""},matcap:'
+    )
+    matcap_lighting = "vec3 outgoingLight = diffuseColor.rgb * matcapColor.rgb;"
+    source = source.replace(
+        matcap_lighting,
+        """#ifdef ZERO_BLUE_HAND
+        float shadow = min(matcapColor.r, min(matcapColor.g, matcapColor.b));
+        float highlight = max(matcapColor.r, max(matcapColor.g, matcapColor.b));
+        matcapColor.rgb = mix(vec3(shadow), vec3(highlight), vec3(0.0, 0.24, 1.0));
+    #endif
+    """
+        + matcap_lighting,
+    )
+    source = source.replace(
+        "gl_FragColor.rgb += vec3(0.773, 1.0, 0.796) * pulse * uRippleIntensity;",
+        "gl_FragColor.rgb += vec3(0.64, 0.79, 1.0) * pulse * uRippleIntensity;",
+    )
     for name in ("Sb", "Sg", "Lw"):
         source = source.replace(name + "=`/`", name + "=`./`")
     for name in ("Dv", "LO"):
